@@ -80,10 +80,21 @@ KNOWN_PRESETS = set().union(*RIG_TYPE_PRESETS.values())
 RETARGET_BATCH_LIMIT = 5
 GET_ATTEMPTS = 4
 RETRY_DELAY_CAP = 60
+SAFE_EXTENSIONS = {".glb", ".gltf", ".fbx", ".obj", ".usdz", ".stl", ".png", ".jpg", ".jpeg", ".webp", ".mp4", ".zip", ".json"}
+
+
+def require_https(url: str, what: str) -> str:
+    """Refuse cleartext URLs (loopback is allowed for local testing) so keys and assets never travel unencrypted."""
+    parsed = parse.urlparse(url)
+    if parsed.scheme == "https" and parsed.hostname:
+        return url
+    if parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"}:
+        return url
+    raise TripoError(f"Refusing non-HTTPS {what}.", "invalid_input")
 
 
 def active_base_url() -> str:
-    return (os.environ.get("TRIPO_BASE_URL") or BASE_URL).rstrip("/")
+    return require_https((os.environ.get("TRIPO_BASE_URL") or BASE_URL).rstrip("/"), "TRIPO_BASE_URL")
 
 
 def validate_animations(
@@ -479,12 +490,14 @@ def multipart_upload(api_key: str, file_path: Path) -> str:
         raise TripoError(f"Tripo upload limit is {max_bytes // (1024 * 1024)}MB for {ext} files.")
     mime = mimetypes.guess_type(str(file_path))[0] or "application/octet-stream"
 
+    suffix = file_path.suffix.lower()
+    upload_name = safe_name(file_path.stem) + (suffix if suffix in SAFE_EXTENSIONS else "")
     boundary = f"tripo-boundary-{int(time.time() * 1000)}"
     content = file_path.read_bytes()
     parts = [
         f"--{boundary}\r\n".encode(),
         (
-            f'Content-Disposition: form-data; name="file"; filename="{file_path.name}"\r\n'
+            f'Content-Disposition: form-data; name="file"; filename="{upload_name}"\r\n'
             f"Content-Type: {mime}\r\n\r\n"
         ).encode(),
         content,
@@ -564,8 +577,8 @@ def safe_name(value: str) -> str:
 
 def extension_for(key: str, url: str, content_type: str | None = None) -> str:
     path = parse.urlparse(url).path
-    ext = Path(path).suffix
-    if ext:
+    ext = Path(path).suffix.lower()
+    if ext in SAFE_EXTENSIONS:
         return ext
     if content_type:
         guessed = mimetypes.guess_extension(content_type.split(";")[0].strip())
@@ -577,6 +590,7 @@ def extension_for(key: str, url: str, content_type: str | None = None) -> str:
 
 
 def download_url(url: str, out_dir: Path, filename_base: str, key: str) -> Path:
+    require_https(url, "download URL")
     req = request.Request(url, method="GET")
     content, headers = safe_get(lambda: request_once(req, 300))
     if not content:
