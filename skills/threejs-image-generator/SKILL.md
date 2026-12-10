@@ -23,6 +23,8 @@ For premium graphics work with generation in scope, generate the high-value 2D s
 
 The script reads only the `GEMINI_API_KEY` environment variable (there is no `--api-key` flag, so keys never land in shell history or logs). Keys never go in skill files, game code, or reports.
 
+The script needs Python 3.11 or newer (the Gemini SDK requires it). `uv run` picks a suitable interpreter automatically; if you see a `google-genai ... requires Python>=3.11` error, add `--python 3.12` to the `uv run` command.
+
 ```bash
 uv run <this-skill-dir>/scripts/generate_image.py probe             # GEMINI_API_KEY=SET|MISSING
 uv run <this-skill-dir>/scripts/generate_image.py probe --validate  # verifies key + model access (no image credits)
