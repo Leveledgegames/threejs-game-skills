@@ -21,7 +21,7 @@ For premium graphics work with generation in scope, generate the high-value 2D s
 
 ## API key
 
-The script reads `--api-key` or `GEMINI_API_KEY`. Keys never go in skill files, game code, or reports.
+The script reads only the `GEMINI_API_KEY` environment variable (there is no `--api-key` flag, so keys never land in shell history or logs). Keys never go in skill files, game code, or reports.
 
 ```bash
 uv run <this-skill-dir>/scripts/generate_image.py probe             # GEMINI_API_KEY=SET|MISSING
