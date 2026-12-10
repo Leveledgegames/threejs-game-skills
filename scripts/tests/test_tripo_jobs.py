@@ -398,7 +398,7 @@ class TripoJobTests(unittest.TestCase):
 
     def test_remote_image_resume_needs_no_url_and_checkpoint_has_no_secrets(self):
         self.run_job("image", "--image", "https://images.test/hero.png?Signature=private-input-signature",
-                     "--api-key", "private-explicit-key", "--checkpoint", str(self.checkpoint))
+                     "--checkpoint", str(self.checkpoint))
         self.resume()
         checkpoint_text = self.checkpoint.read_text()
         for secret in ("private-input-signature", "private-download-signature", "private-api-key", "private-explicit-key", "https://"):

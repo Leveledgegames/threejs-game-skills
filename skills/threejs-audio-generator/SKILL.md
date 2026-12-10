@@ -21,7 +21,7 @@ Audio is not cosmetic for a premium game. Build an audio matrix from the events 
 
 ## API key
 
-The script reads `--api-key` or `ELEVENLABS_API_KEY`. Keys never go in skill files, game code, or reports.
+The script reads only the `ELEVENLABS_API_KEY` environment variable (no `--api-key` flag, so keys never land in shell history or logs). Keys never go in skill files, game code, or reports.
 
 ```bash
 python3 <this-skill-dir>/scripts/threejs_audio_asset.py probe   # ELEVENLABS_API_KEY=SET|MISSING
