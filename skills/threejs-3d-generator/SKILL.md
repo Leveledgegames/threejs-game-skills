@@ -19,7 +19,7 @@ Resolve `<this-skill-dir>` from the actual loaded skill file. Resolve sibling sk
 
 ## API key
 
-The script reads `--api-key` or `TRIPO_API_KEY` (optional `TRIPO_BASE_URL` for regional endpoints). Keys never go in skill files, game code, or reports.
+The script reads only the `TRIPO_API_KEY` environment variable (no `--api-key` flag, so keys never land in shell history or logs) (optional `TRIPO_BASE_URL` for regional endpoints). Keys never go in skill files, game code, or reports.
 
 ```bash
 python3 <this-skill-dir>/scripts/threejs_3d_asset.py probe             # TRIPO_API_KEY=SET|MISSING

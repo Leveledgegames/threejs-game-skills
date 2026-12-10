@@ -33,10 +33,22 @@ def eprint(message: str) -> None:
     print(message, file=sys.stderr)
 
 
+class RejectApiKeyFlag(argparse.Action):
+    """--api-key was removed: keys on argv leak into shell history, process lists and logs."""
+
+    def __init__(self, option_strings, dest, **kwargs):
+        kwargs.update(nargs="?", help=argparse.SUPPRESS)
+        super().__init__(option_strings, dest, **kwargs)
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        parser.error("--api-key was removed because keys on the command line leak into shell history "
+                     "and logs. Set the %s environment variable instead." % "ELEVENLABS_API_KEY")
+
+
 def api_key(args: argparse.Namespace) -> str:
-    key = getattr(args, "api_key", None) or os.environ.get("ELEVENLABS_API_KEY")
+    key = (os.environ.get("ELEVENLABS_API_KEY") or "").strip()
     if not key:
-        raise AudioGeneratorError("Missing API key. Set ELEVENLABS_API_KEY or pass --api-key.")
+        raise AudioGeneratorError("Missing API key. Set the ELEVENLABS_API_KEY environment variable.")
     return key
 
 
@@ -80,7 +92,7 @@ def request_bytes(
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return resp.read()
     except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")
+        detail = exc.read().decode("utf-8", errors="replace").replace(key, "[REDACTED]")
         raise AudioGeneratorError(f"HTTP {exc.code}: {detail}") from exc
     except urllib.error.URLError as exc:
         raise AudioGeneratorError(f"Network error: {exc.reason}") from exc
@@ -173,7 +185,7 @@ def voice_settings(args: argparse.Namespace) -> dict[str, Any] | None:
 
 
 def cmd_probe(args: argparse.Namespace) -> int:
-    marker = "SET" if (args.api_key or os.environ.get("ELEVENLABS_API_KEY")) else "MISSING"
+    marker = "SET" if os.environ.get("ELEVENLABS_API_KEY", "").strip() else "MISSING"
     print(f"ELEVENLABS_API_KEY={marker}")
     if args.validate and marker == "SET":
         data = request_bytes("GET", "/user", api_key(args))
@@ -306,7 +318,7 @@ def cmd_voice_change(args: argparse.Namespace) -> int:
 
 
 def add_common(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--api-key", help="ElevenLabs API key; defaults to ELEVENLABS_API_KEY")
+    parser.add_argument("--api-key", action=RejectApiKeyFlag)
 
 
 def add_output_format(parser: argparse.ArgumentParser) -> None:

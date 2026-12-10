@@ -80,10 +80,21 @@ KNOWN_PRESETS = set().union(*RIG_TYPE_PRESETS.values())
 RETARGET_BATCH_LIMIT = 5
 GET_ATTEMPTS = 4
 RETRY_DELAY_CAP = 60
+SAFE_EXTENSIONS = {".glb", ".gltf", ".fbx", ".obj", ".usdz", ".stl", ".png", ".jpg", ".jpeg", ".webp", ".mp4", ".zip", ".json"}
+
+
+def require_https(url: str, what: str) -> str:
+    """Refuse cleartext URLs (loopback is allowed for local testing) so keys and assets never travel unencrypted."""
+    parsed = parse.urlparse(url)
+    if parsed.scheme == "https" and parsed.hostname:
+        return url
+    if parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"}:
+        return url
+    raise TripoError(f"Refusing non-HTTPS {what}.", "invalid_input")
 
 
 def active_base_url() -> str:
-    return (os.environ.get("TRIPO_BASE_URL") or BASE_URL).rstrip("/")
+    return require_https((os.environ.get("TRIPO_BASE_URL") or BASE_URL).rstrip("/"), "TRIPO_BASE_URL")
 
 
 def validate_animations(
@@ -132,14 +143,26 @@ class TripoError(RuntimeError):
         self.retry_after = retry_after
 
 
+class RejectApiKeyFlag(argparse.Action):
+    """--api-key was removed: keys on argv leak into shell history, process lists and logs."""
+
+    def __init__(self, option_strings, dest, **kwargs):
+        kwargs.update(nargs="?", help=argparse.SUPPRESS)
+        super().__init__(option_strings, dest, **kwargs)
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        parser.error("--api-key was removed because keys on the command line leak into shell history "
+                     "and logs. Set the %s environment variable instead." % "TRIPO_API_KEY")
+
+
 def eprint(*parts: object) -> None:
     print(*parts, file=sys.stderr)
 
 
 def api_key_from(args: argparse.Namespace) -> str:
-    key = getattr(args, "api_key", None) or os.environ.get("TRIPO_API_KEY")
+    key = (os.environ.get("TRIPO_API_KEY") or "").strip()
     if not key:
-        raise TripoError("Missing API key. Set TRIPO_API_KEY or pass --api-key.", "missing_credentials")
+        raise TripoError("Missing API key. Set the TRIPO_API_KEY environment variable.", "missing_credentials")
     return key
 
 
@@ -467,12 +490,14 @@ def multipart_upload(api_key: str, file_path: Path) -> str:
         raise TripoError(f"Tripo upload limit is {max_bytes // (1024 * 1024)}MB for {ext} files.")
     mime = mimetypes.guess_type(str(file_path))[0] or "application/octet-stream"
 
+    suffix = file_path.suffix.lower()
+    upload_name = safe_name(file_path.stem) + (suffix if suffix in SAFE_EXTENSIONS else "")
     boundary = f"tripo-boundary-{int(time.time() * 1000)}"
     content = file_path.read_bytes()
     parts = [
         f"--{boundary}\r\n".encode(),
         (
-            f'Content-Disposition: form-data; name="file"; filename="{file_path.name}"\r\n'
+            f'Content-Disposition: form-data; name="file"; filename="{upload_name}"\r\n'
             f"Content-Type: {mime}\r\n\r\n"
         ).encode(),
         content,
@@ -552,8 +577,8 @@ def safe_name(value: str) -> str:
 
 def extension_for(key: str, url: str, content_type: str | None = None) -> str:
     path = parse.urlparse(url).path
-    ext = Path(path).suffix
-    if ext:
+    ext = Path(path).suffix.lower()
+    if ext in SAFE_EXTENSIONS:
         return ext
     if content_type:
         guessed = mimetypes.guess_extension(content_type.split(";")[0].strip())
@@ -565,6 +590,7 @@ def extension_for(key: str, url: str, content_type: str | None = None) -> str:
 
 
 def download_url(url: str, out_dir: Path, filename_base: str, key: str) -> Path:
+    require_https(url, "download URL")
     req = request.Request(url, method="GET")
     content, headers = safe_get(lambda: request_once(req, 300))
     if not content:
@@ -1533,7 +1559,7 @@ def cmd_validate_rig(args: argparse.Namespace) -> None:
 
 def cmd_probe(args: argparse.Namespace) -> None:
     """Print TRIPO_API_KEY=SET|MISSING and optionally validate via GET /v3/account/balance."""
-    key = getattr(args, "api_key", None) or os.environ.get("TRIPO_API_KEY")
+    key = (os.environ.get("TRIPO_API_KEY") or "").strip()
     status = "SET" if key else "MISSING"
     print(f"TRIPO_API_KEY={status}")
     if getattr(args, "validate", False) and key:
@@ -1548,7 +1574,7 @@ def cmd_probe(args: argparse.Namespace) -> None:
 
 
 def add_shared_runtime_args(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--api-key")
+    parser.add_argument("--api-key", action=RejectApiKeyFlag)
     parser.add_argument("--wait", action="store_true")
     parser.add_argument("--download", action="store_true")
     parser.add_argument("--out-dir", default="tripo-output")
@@ -1562,7 +1588,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     probe = sub.add_parser("probe", help="print TRIPO_API_KEY=SET|MISSING (optionally check /v3/account/balance)")
-    probe.add_argument("--api-key")
+    probe.add_argument("--api-key", action=RejectApiKeyFlag)
     probe.add_argument("--validate", action="store_true", help="call GET /v3/account/balance to verify key and credits")
     probe.set_defaults(func=cmd_probe)
 
@@ -1583,18 +1609,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     status = sub.add_parser("status", help="get task status via GET /v3/tasks/{task_id}")
     status.add_argument("task_id")
-    status.add_argument("--api-key")
+    status.add_argument("--api-key", action=RejectApiKeyFlag)
     status.set_defaults(func=cmd_status)
 
     download = sub.add_parser("download", help="download successful task outputs")
     download.add_argument("task_id")
-    download.add_argument("--api-key")
+    download.add_argument("--api-key", action=RejectApiKeyFlag)
     download.add_argument("--out-dir", default="tripo-output")
     download.set_defaults(func=cmd_download)
 
     resume = sub.add_parser("resume", help="resume a checkpoint; wait/download single tasks or continue the saved character chain")
     resume.add_argument("checkpoint", metavar="CHECKPOINT")
-    resume.add_argument("--api-key")
+    resume.add_argument("--api-key", action=RejectApiKeyFlag)
     resume.add_argument("--interval", type=int)
     resume.add_argument("--timeout", type=int)
     resume.add_argument("--stop-after", choices=["model", "rig", "animations"],
@@ -1671,7 +1697,7 @@ def build_parser() -> argparse.ArgumentParser:
     pipeline.add_argument("--force-rig", action="store_true",
                           help="attempt rigging even if rig-check reports riggable=false")
     pipeline.add_argument("--animate-in-place", action="store_true")
-    pipeline.add_argument("--api-key")
+    pipeline.add_argument("--api-key", action=RejectApiKeyFlag)
     pipeline.add_argument("--out-dir", default="tripo-character")
     pipeline.add_argument("--interval", type=int, default=8)
     pipeline.add_argument("--timeout", type=int, default=900)

@@ -14,8 +14,11 @@ Usage:
         [--model gemini-nano-banana-3] [--aspect-ratio 16:9] [--resolution 512px|1K|2K|4K|8K|WxH] \
         [--transparent | --background auto|transparent|opaque] \
         [--thinking-level minimal|low|medium|high|xhigh] [--task upscale|svg_layering] \
-        [--input-image ref.png ...] [--api-key KEY]
-    uv run generate_image.py probe [--validate] [--model MODEL] [--api-key KEY]
+        [--input-image ref.png ...]
+    uv run generate_image.py probe [--validate] [--model MODEL]
+
+The key is read only from the GEMINI_API_KEY environment variable. There is deliberately no
+--api-key flag: command-line arguments end up in shell history, process lists and agent logs.
 """
 
 from __future__ import annotations
@@ -60,10 +63,24 @@ class ImageGeneratorError(RuntimeError):
 
 
 def get_api_key(provided_key: str | None) -> str | None:
-    """Get API key from argument first, then GEMINI_API_KEY env var."""
-    if provided_key:
-        return provided_key
-    return os.environ.get("GEMINI_API_KEY")
+    """Get the API key from the GEMINI_API_KEY env var (never from argv)."""
+    return (os.environ.get("GEMINI_API_KEY") or "").strip() or None
+
+
+def redact(text: str) -> str:
+    """Strip the API key (and anything shaped like a Google key) from text before it is printed."""
+    key = get_api_key(None)
+    if key:
+        text = text.replace(key, "[REDACTED]")
+    return re.sub(r"AIza[0-9A-Za-z_\-]{20,}", "[REDACTED]", text)
+
+
+class _RejectApiKeyFlag(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        parser.error(
+            "--api-key was removed because keys on the command line leak into shell history "
+            "and logs. Set the GEMINI_API_KEY environment variable instead."
+        )
 
 
 def validate_model_name(model: str) -> str:
@@ -150,7 +167,7 @@ def build_probe_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--validate", action="store_true", help="Verify API key and model access via models.get.")
     parser.add_argument("--model", "-m", default=DEFAULT_MODEL, help=f"Model to verify (default: {DEFAULT_MODEL}).")
-    parser.add_argument("--api-key", "-k", help="Gemini API key (overrides GEMINI_API_KEY env var).")
+    parser.add_argument("--api-key", "-k", action=_RejectApiKeyFlag, help=argparse.SUPPRESS)
     return parser
 
 
@@ -212,7 +229,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional explicit Nano Banana 3 image task: upscale or svg_layering.",
     )
-    parser.add_argument("--api-key", "-k", help="Gemini API key (overrides GEMINI_API_KEY env var).")
+    parser.add_argument("--api-key", "-k", action=_RejectApiKeyFlag, help=argparse.SUPPRESS)
     return parser
 
 
@@ -283,7 +300,7 @@ def run_generate(args: argparse.Namespace) -> int:
     api_key = get_api_key(args.api_key)
     if not api_key:
         raise ImageGeneratorError(
-            "No API key provided. Set GEMINI_API_KEY or pass --api-key."
+            "No API key found. Set the GEMINI_API_KEY environment variable."
         )
 
     from google import genai
@@ -358,11 +375,15 @@ def run_generate(args: argparse.Namespace) -> int:
             config=types.GenerateContentConfig(**gen_cfg_kwargs),
         )
 
-    want_extra = bool(background or task_val) if (task_val := args.task) is not None else bool(background)
+    want_extra = bool(background or args.task)
     try:
         response = _call_with_cfg(use_vertex_fields=want_extra)
     except Exception as exc:
-        if want_extra and "Unknown name" in str(exc) and "image_config" in str(exc):
+        msg = str(exc)
+        if want_extra and (
+            ("Unknown name" in msg and "image_config" in msg)
+            or ("INVALID_ARGUMENT" in msg and ("background" in msg or "task" in msg))
+        ):
             print(
                 "Note: Gemini Developer API v1beta does not accept image_config.background/task; "
                 "retrying with prompt-guided Nano Banana 3 output.",
@@ -394,10 +415,10 @@ def main(argv: list[str] | None = None) -> int:
         args = build_parser().parse_args(argv)
         return run_generate(args)
     except ImageGeneratorError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
+        print(f"Error: {redact(str(exc))}", file=sys.stderr)
         return 1
     except Exception as exc:
-        print(f"Error generating image: {exc}", file=sys.stderr)
+        print(f"Error generating image: {redact(str(exc))}", file=sys.stderr)
         return 1
 
 

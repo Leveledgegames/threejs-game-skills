@@ -112,6 +112,15 @@ class GeminiImageTests(unittest.TestCase):
         self.assertEqual(rc2, 0)
         self.assertEqual(out2.getvalue().strip(), "GEMINI_API_KEY=SET")
 
+    def test_api_key_flag_is_rejected_and_errors_are_redacted(self):
+        err = io.StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit):
+            gemini_img.build_parser().parse_args(["-p", "x", "-f", "x.png", "--api-key", "secret-key-123"])
+        self.assertNotIn("secret-key-123", err.getvalue())
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "secret-key-123"}):
+            self.assertEqual(gemini_img.redact("bad request key=secret-key-123"), "bad request key=[REDACTED]")
+            self.assertEqual(gemini_img.get_api_key("ignored-arg"), "secret-key-123")
+
     def test_extract_response_parts_handles_none_and_candidate_fallback(self):
         # Blocked/empty response with parts=None must not crash
         texts, images = gemini_img.extract_response_parts(SimpleNamespace(parts=None, candidates=[]))
